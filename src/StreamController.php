@@ -151,7 +151,7 @@ final class StreamController
         $stmt = $this->db->prepare("
             SELECT
                 id,
-                file_url,
+                file_url image_url,
                 file_name,
                 mime_type,
                 file_size

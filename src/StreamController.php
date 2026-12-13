@@ -99,11 +99,15 @@ final class StreamController
                 m.message_type,
                 m.is_read,
                 m.read_at,
+                (SELECT a.file_url FROM message_attachments a WHERE a.message_id=m.id ORDER BY a.id LIMIT 1) image_url,
+                u.name sender_name,
                 m.created_at
             FROM conversation_messages m
 
             INNER JOIN conversations c
                 ON c.id = m.conversation_id
+
+            JOIN users u ON u.id=m.sender_id
 
             WHERE m.id > :last_id
 
@@ -132,10 +136,6 @@ final class StreamController
             $message['sender_id'] = (int) $message['sender_id'];
             $message['is_read'] = (bool) $message['is_read'];
 
-            $message['attachments'] = $this->getAttachments(
-                $messageId
-            );
-
             // Cursor harus diperbarui sebelum event dikirim.
             $this->lastMessageId = $messageId;
 
@@ -144,38 +144,6 @@ final class StreamController
                 $message
             );
         }
-    }
-
-    private function getAttachments(int $messageId): array
-    {
-        $stmt = $this->db->prepare("
-            SELECT
-                id,
-                file_url image_url,
-                file_name,
-                mime_type,
-                file_size
-            FROM message_attachments
-            WHERE message_id = :message_id
-            ORDER BY id ASC
-        ");
-
-        $stmt->execute([
-            'message_id' => $messageId,
-        ]);
-
-        $attachments = $stmt->fetchAll();
-
-        foreach ($attachments as &$attachment) {
-            $attachment['id'] = (int) $attachment['id'];
-
-            $attachment['file_size'] =
-                $attachment['file_size'] !== null
-                    ? (int) $attachment['file_size']
-                    : null;
-        }
-
-        return $attachments;
     }
 
     private function sendEvent(

@@ -13,6 +13,8 @@ final class StreamController
     private int $userId;
     private int $lastMessageId;
     private int $lastHeartbeat = 0;
+    private ?int $lastChatBadge = null;
+    private ?int $lastNotificationBadge = null;
 
     private array $config;
 
@@ -54,6 +56,7 @@ final class StreamController
         while (!connection_aborted()) {
             try {
                 $this->sendNewMessages();
+                $this->sendBadgeUpdates();
 
                 if (
                     time() - $this->lastHeartbeat >= $heartbeatInterval
@@ -141,16 +144,20 @@ final class StreamController
 
             $this->sendEvent(
                 'message.created',
-                $message
+                $message,
+                true
             );
         }
     }
 
     private function sendEvent(
         string $event,
-        array $data
+        array $data,
+        bool $withId = true
     ): void {
-        echo 'id: ' . $this->lastMessageId . "\n";
+        if ($withId) {
+            echo 'id: ' . $this->lastMessageId . "\n";
+        }
 
         echo 'event: ' . $event . "\n";
 
@@ -211,5 +218,62 @@ final class StreamController
         ]);
 
         exit;
+    }
+
+    private function sendBadgeUpdates(): void
+    {
+        // Hitung pesan chat yang belum dibaca
+        $chatStmt = $this->db->prepare("
+            SELECT COUNT(*)
+            FROM conversation_messages m
+            INNER JOIN conversations c
+                ON c.id = m.conversation_id
+            WHERE m.sender_id <> :user_id
+            AND m.is_read = 0
+            AND c.status = 'ACTIVE'
+            AND (
+                    c.customer_id = :customer_id
+                    OR c.partner_id = :partner_id
+            )
+        ");
+
+        $chatStmt->execute([
+            'user_id' => $this->userId,
+            'customer_id' => $this->userId,
+            'partner_id' => $this->userId,
+        ]);
+
+        $chatCount = (int) $chatStmt->fetchColumn();
+
+        // Hitung notifikasi yang belum dibaca
+        $notificationStmt = $this->db->prepare("
+            SELECT COUNT(*)
+            FROM notifications
+            WHERE user_id = :user_id
+            AND is_read = 0
+        ");
+
+        $notificationStmt->execute([
+            'user_id' => $this->userId,
+        ]);
+
+        $notificationCount = (int) $notificationStmt->fetchColumn();
+
+        // Kirim event hanya jika jumlah badge berubah
+        if ($this->lastChatBadge !== $chatCount) {
+            $this->lastChatBadge = $chatCount;
+
+            $this->sendEvent('badge.chat', [
+                'count' => $chatCount,
+            ], false);
+        }
+
+        if ($this->lastNotificationBadge !== $notificationCount) {
+            $this->lastNotificationBadge = $notificationCount;
+
+            $this->sendEvent('badge.notification', [
+                'count' => $notificationCount,
+            ], false);
+        }
     }
 }
